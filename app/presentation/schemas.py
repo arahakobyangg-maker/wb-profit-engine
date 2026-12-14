@@ -82,6 +82,8 @@ class CalculateResponse(BaseModel):
     data_source: str
     scenarios: Dict[str, ScenarioCalculationDTO]
     served_by_container: str
+    event_id: Optional[str] = None
+    kafka_published: bool = False
 
 
 class CalculationHistoryItemDTO(BaseModel):
@@ -96,3 +98,39 @@ class CalculationHistoryItemDTO(BaseModel):
     realistic_target_price_100_roi: float
     served_by_container: str
     created_at: datetime
+
+
+class PriceAlertItemDTO(BaseModel):
+    id: int
+    event_id: str
+    nm_id: int
+    product_name: str
+    category: str
+    selling_price_rub: float
+    cogs_rub: float
+    realistic_net_profit_rub: float
+    pessimistic_net_profit_rub: float
+    realistic_roi_percent: float
+    target_price_100_roi_rub: float
+    recommended_price_delta_rub: float
+    alert_code: str
+    severity: str
+    recommendation: str
+    producer_container: str
+    consumer_container: str
+    created_at: datetime
+
+
+class ConsumerAnalyticsSummaryDTO(BaseModel):
+    total_events_processed: int
+    average_realistic_roi_percent: float
+    average_realistic_net_profit_rub: float
+    critical_loss_count: int
+    return_sensitive_count: int
+    suboptimal_roi_count: int
+    target_roi_achieved_count: int
+    last_event_id: Optional[str] = None
+    last_alert_code: Optional[str] = None
+    last_consumer_container: Optional[str] = None
+    last_processed_at: Optional[str] = None
+    served_by_container: str

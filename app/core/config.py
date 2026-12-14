@@ -20,6 +20,13 @@ class Settings(BaseSettings):
     REDIS_DB: int = 0
     REDIS_CACHE_TTL_SECONDS: int = 3600
 
+    # Apache Kafka Messaging (Lab 5 Producer & Consumer)
+    KAFKA_ENABLED: bool = True
+    KAFKA_BOOTSTRAP_SERVERS: str = "kafka-broker:9092"
+    KAFKA_TOPIC_CALCULATIONS: str = "wb.calculations.events"
+    KAFKA_CONSUMER_GROUP: str = "wb-profit-analytics-group"
+    CONSUMER_HTTP_PORT: int = 8001
+
     # JWT Security
     JWT_SECRET_KEY: str = "CHANGE_ME_64_BYTE_HEX_SECRET"
     JWT_ALGORITHM: str = "HS256"

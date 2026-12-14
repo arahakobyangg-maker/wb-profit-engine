@@ -73,3 +73,5 @@ class UnitEconomicsResult:
     data_source: str
     scenarios: Dict[str, ScenarioCalculation]
     served_by_container: str
+    event_id: Optional[str] = None
+    kafka_published: bool = False

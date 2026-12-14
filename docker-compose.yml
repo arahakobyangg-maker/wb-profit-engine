@@ -26,13 +26,13 @@ services:
           memory: 128M
 
   # ----------------------------------------------------------------------------
-  # 2. FastAPI Replica 1 (Zero Host Ports Exposed)
+  # 2. FastAPI Producer Replica 1 (Zero Host Ports Exposed)
   # ----------------------------------------------------------------------------
   wb-api-1:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/${GITHUB_REPOSITORY:-wb-org/wb-profit-engine}:latest
+    image: ghcr.io/${GITHUB_REPOSITORY:-arahakobyangg-maker/wb-profit-engine}:latest
     container_name: wb-api-1
     hostname: wb-api-1
     restart: unless-stopped
@@ -45,6 +45,8 @@ services:
         condition: service_healthy
       redis-cache:
         condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
     networks:
       - frontend_net
       - backend_net
@@ -60,13 +62,13 @@ services:
           memory: 512M
 
   # ----------------------------------------------------------------------------
-  # 3. FastAPI Replica 2 (Zero Host Ports Exposed)
+  # 3. FastAPI Producer Replica 2 (Zero Host Ports Exposed)
   # ----------------------------------------------------------------------------
   wb-api-2:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/${GITHUB_REPOSITORY:-wb-org/wb-profit-engine}:latest
+    image: ghcr.io/${GITHUB_REPOSITORY:-arahakobyangg-maker/wb-profit-engine}:latest
     container_name: wb-api-2
     hostname: wb-api-2
     restart: unless-stopped
@@ -79,6 +81,8 @@ services:
         condition: service_healthy
       redis-cache:
         condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
     networks:
       - frontend_net
       - backend_net
@@ -94,7 +98,90 @@ services:
           memory: 512M
 
   # ----------------------------------------------------------------------------
-  # 4. PostgreSQL 16 Database (Isolated on internal backend_net, Zero Host Ports)
+  # 4. Kafka Consumer Microservice (Lab 5 — Risk & Price Alert Analytics)
+  # ----------------------------------------------------------------------------
+  wb-consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/${GITHUB_REPOSITORY:-arahakobyangg-maker/wb-profit-engine}:latest
+    container_name: wb-consumer
+    hostname: wb-consumer
+    command: ["python", "-m", "app.consumer_main"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    expose:
+      - "8001"
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      kafka-broker:
+        condition: service_healthy
+    networks:
+      - backend_net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 12s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 384M
+
+  # ----------------------------------------------------------------------------
+  # 5. Apache Kafka 3.8.1 Broker in KRaft Mode (Internal backend_net, Lab 5)
+  # ----------------------------------------------------------------------------
+  kafka-broker:
+    image: apache/kafka:3.8.1
+    container_name: wb-kafka-broker
+    hostname: kafka-broker
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093"
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka-broker:9092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@localhost:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+      CLUSTER_ID: "4L6g3nShT-eMCtK--X86sw"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: "/tmp/kraft-combined-logs"
+      KAFKA_HEAP_OPTS: "-Xmx384M -Xms128M"
+    networks:
+      - backend_net
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+
+  # ----------------------------------------------------------------------------
+  # 6. PostgreSQL 16 Database (Isolated on internal backend_net, Zero Host Ports)
   # ----------------------------------------------------------------------------
   postgres-db:
     image: postgres:16-alpine
@@ -123,7 +210,7 @@ services:
           memory: 512M
 
   # ----------------------------------------------------------------------------
-  # 5. Redis 7 Cache (Isolated on internal backend_net, Zero Host Ports)
+  # 7. Redis 7 Cache (Isolated on internal backend_net, Zero Host Ports)
   # ----------------------------------------------------------------------------
   redis-cache:
     image: redis:7-alpine

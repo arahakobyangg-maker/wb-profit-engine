@@ -3,118 +3,119 @@
 [![Docker Image CI/CD](https://github.com/arahakobyangg-maker/wb-profit-engine/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/arahakobyangg-maker/wb-profit-engine/actions/workflows/docker-publish.yml)
 ![Python](https://img.shields.io/badge/Python-3.12-blue.svg)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Clean_Architecture-009688.svg)
-![Docker](https://img.shields.io/badge/Docker-5--Container_Cluster-2496ED.svg)
-![Nginx](https://img.shields.io/badge/Nginx-Load_Balancer-009639.svg)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-Minikube_Ready-326CE5.svg)
+![Apache Kafka](https://img.shields.io/badge/Apache_Kafka-KRaft_Event_Streaming-231F20.svg)
+![Docker](https://img.shields.io/badge/Docker-7--Container_Cluster-2496ED.svg)
 
-Production-grade, containerized backend engine for **Wildberries (WB) Sellers** to calculate unit-economics, marketplace deductions, net profit margins, and target selling prices for **100% ROI** across multiple buyout rate scenarios (`90%`, `75%`, `50%`).
+Production-grade, containerized & Kubernetes-orchestrated **Event-Driven Clean Architecture** platform for **Wildberries (WB) Sellers** to calculate unit-economics, marketplace deductions, net profit margins, target selling prices for **100% ROI** across buyout scenarios (`90%`, `75%`, `50%`), and asynchronously evaluate **SKU margin & return-logistics risk alerts** via **Apache Kafka**.
 
 ---
 
-## 🏗 System Architecture & Network Topology
+## 🏗 System Architecture (Labs 1–5: Docker, Kubernetes & Apache Kafka)
 
-The system is deployed as a **5-container cluster** orchestrated via Docker Compose across two isolated virtual bridge networks (`frontend_net` and internal-only `backend_net`):
-
-~~text
-                    [ Client / CLI (curl / Swagger) ]
-                                    │
-                               (Port 80)
-                                    ▼
-┌───────────────────── PUBLIC NETWORK (frontend_net) ─────────────────────┐
-│                                                                         │
-│                        [ 1. wb-nginx-lb (Nginx) ]                       │
-│                   Reverse Proxy, Rate Limiter & Round-Robin LB          │
-│                               /           \                             │
-│                              ▼             ▼                            │
-│               [ 2. wb-api-1 ]               [ 3. wb-api-2 ]             │
-│             (FastAPI Replica #1)          (FastAPI Replica #2)          │
-│                                                                         │
-└───────────────────────┬───────────────────────────┬─────────────────────┘
-                        │                           │
-┌───────────────────────▼───────────────────────────▼─────────────────────┐
-│                  INTERNAL NETWORK (backend_net: internal)               │
-│                  (Zero external internet or host port access)           │
-│                                                                         │
-│         [ 4. wb-postgres-db ]               [ 5. wb-redis-cache ]       │
-│       PostgreSQL 16 + pg_data Vol          Redis 7 (TTL: 3600s Cache)   │
-└─────────────────────────────────────────────────────────────────────────┘
-~~
+```text
+                        [ Seller Client / CLI / Ingress ]
+                                        │
+                            (Nginx LB :80 / K8s NodePort :30080)
+                                        ▼
+┌───────────────────── PRODUCER TIER (Stateless Replicas) ────────────────────┐
+│                                                                             │
+│            [ wb-api Replica #1 ]             [ wb-api Replica #2 ]          │
+│         (FastAPI + AIOKafkaProducer)      (FastAPI + AIOKafkaProducer)      │
+│                                                                             │
+└──────────────────┬────────────────────┬────────────────────┬────────────────┘
+                   │                    │                    │
+                   │ Sync SQL/Cache     │                    │ Async Event Stream
+                   ▼                    ▼                    ▼
+         [ PostgreSQL 16 ]       [ Redis 7 LRU ]    [ Apache Kafka 3.8 KRaft ]
+          (PVC Storage)          (TTL: 3600s)       (Topic: wb.calculations.events)
+                   ▲                    ▲                    │
+                   │ Idempotent Alerts  │ Live Snapshot      │ Consumer Group:
+                   │ (wb_price_alerts)  │                    │ wb-profit-analytics-group
+                   └──────────┬─────────┴──────────┬─────────┘
+                              │                    ▼
+                       [ wb-consumer Microservice (:8001) ]
+                     (AIOKafkaConsumer + PriceRiskAnalyzer)
+```
 
 ### Clean Architecture Layers (`app/`)
-- **`domain/`** — Pure mathematical unit-economics calculator & domain entities (zero framework dependencies).
-- **`application/`** — Use-case orchestration (`CalculateUnitEconomicsUseCase`).
-- **`infrastructure/`** — Async SQLAlchemy + `asyncpg` repositories, Redis cache wrapper, and resilient WB Card v2 HTTPX client.
-- **`presentation/`** — FastAPI routers, JWT dependency injection, and Pydantic v2 schemas.
+- **`domain/`** — Pure mathematical unit-economics calculator (`calculator.py`), immutable entities (`entities.py`), domain events, and deterministic `PriceRiskAnalyzer` (`events.py`) with zero framework dependencies.
+- **`application/`** — Use-case orchestration for both the **Producer Service** (`CalculateUnitEconomicsUseCase`) and the **Consumer Service** (`ProcessCalculationEventUseCase`).
+- **`infrastructure/`** — Async SQLAlchemy + `asyncpg` repositories (`users`, `wb_tariffs`, `calculations`, `wb_price_alerts`), `RedisCache`, resilient `WBClient`, and `KafkaEventProducer` (`aiokafka`).
+- **`presentation/`** — FastAPI REST routers (`api_router.py`), JWT `HS256` authentication, and Pydantic v2 DTOs.
+- **`consumer_main.py`** — Standalone **Kafka Consumer Microservice** subscribing to `wb.calculations.events`, persisting idempotent price/risk alerts, and exposing `/health` & `/metrics` probes on port `8001`.
 
 ---
 
-## 🔒 DevSecOps & Zero-Trust Security Controls
+## ☸️ Lab 4 — Kubernetes Objects & Minikube Deployment (`k8s/`)
 
-1. **Strict Network Isolation:** `postgres-db` (`5432`) and `redis-cache` (`6379`) reside exclusively on an `internal: true` Docker network with **zero host ports exposed**. Backend replicas (`8000`) are accessible only via the Nginx reverse proxy.
-2. **Non-Root Execution:** Multi-stage `Dockerfile` runs the application under an unprivileged system account (`USER 10001:10001` / `appuser`).
-3. **Immutable & Hardened Runtime:** API containers enforce `read_only: true` root filesystems, CPU/RAM resource limits, and automated container `HEALTHCHECK` probes.
-4. **Zero Hardcoded Secrets:** Credentials and cryptographic JWT keys are injected strictly via `.env` (excluded via `.gitignore`).
-5. **Authentication & Rate Limiting:** Passwords hashed via `bcrypt`; protected endpoints require `HS256` Bearer JWT tokens; Nginx enforces `10 req/s` rate limiting per IP.
+All declarative Kubernetes manifests reside in `k8s/` inside the isolated `wb-profit-engine` namespace:
+
+| File | Kubernetes Object(s) | Purpose |
+| :--- | :--- | :--- |
+| `k8s/00-namespace.yaml` | `Namespace` | Isolates all cluster workloads under `wb-profit-engine` |
+| `k8s/01-configmap.yaml` | `ConfigMap` (`wb-config`) | Non-sensitive service DNS hosts, Kafka topic/group, and WB coefficients |
+| `k8s/02-credentials.yaml` | `Secret` (`wb-secrets`) | Database credentials and JWT signing secret |
+| `k8s/03-postgres.yaml` | `PersistentVolumeClaim`, `Deployment`, `Service` | Stateful PostgreSQL 16 (`1Gi` PVC, `ClusterIP:5432`) |
+| `k8s/04-redis.yaml` | `Deployment`, `Service` | Redis 7 LRU cache (`ClusterIP:6379`) |
+| `k8s/05-kafka.yaml` | `Deployment`, `Service` | Apache Kafka 3.8.1 in single-node KRaft mode (`ClusterIP:9092`) |
+| `k8s/06-wb-api-producer.yaml` | `Deployment` (`replicas: 2`), `Service` (`NodePort`) | Hardened non-root FastAPI Producer replicas (`:8000 -> 30080`) |
+| `k8s/07-wb-consumer.yaml` | `Deployment`, `Service` (`ClusterIP`) | Dedicated Kafka Consumer microservice (`:8001/health`) |
+| `k8s/08-ingress-and-networkpolicy.yaml` | `Ingress`, `NetworkPolicy` | Nginx Ingress routing (`10 rps` limit) & Zero-Trust backend isolation |
+| `k8s/09-hpa.yaml` | `HorizontalPodAutoscaler` | Auto-scales `wb-api` between `2` and `5` pods at `70%` CPU |
+
+### One-Command Minikube Deployment
+```bash
+chmod +x scripts/minikube_deploy.sh scripts/cli_demo.sh
+./scripts/minikube_deploy.sh
+
+# Forward service port and run end-to-end verification:
+kubectl port-forward svc/wb-api-service 8080:8000 -n wb-profit-engine
+BASE_URL=http://localhost:8080 ./scripts/cli_demo.sh
+```
 
 ---
 
-## 📊 Business Logic & Wildberries Formulas
+## 📨 Lab 5 — Event-Driven Messaging with Apache Kafka (Producer & Consumer)
 
-Given package dimensions ($L, W, H$ in cm), Selling Price ($P$), and Seller's full cost ($\text{COGS}$):
-
-- **Volume ($V$):** $V = \frac{L \times W \times H}{1000}$ liters
-- **Total Commission ($K_{\text{total}}$):** $K_{\text{wb}} + K_{\text{acq}}$ (Category tariff + `1.5%` acquiring)
-- **Forward Logistics ($L_{\text{forward}}$):**
-  - $V \le 1.0\text{L} \implies 46 \times C_{\text{wh}}$ RUB
-  - $V > 1.0\text{L} \implies (46 + (V - 1) \times 14) \times C_{\text{wh}}$ RUB
-- **Effective Logistics with Returns ($L_{\text{effective}}$ across Buyout Rate $B \in \{0.90, 0.75, 0.50\}$):**
-  $$L_{\text{effective}}(B) = \frac{L_{\text{forward}} + (1 - B) \times 50}{B}$$
-- **30-Day Storage ($S_{\text{storage}}$):** $V \times 0.14 \times 30$ RUB
-- **Target Selling Price for 100% ROI ($\text{Net Profit} = \text{COGS}$):**
-  $$P_{\text{target}} = \frac{2 \times \text{COGS} + L_{\text{effective}}(B) + S_{\text{storage}}}{1 - K_{\text{total}}}$$
+1. **Producer Service (`wb-api`)**:
+   - On every `POST /api/v1/wb/calculate` request, computes WB unit-economics across `90%`, `75%`, and `50%` buyout scenarios and publishes a `CalculationCompletedEvent` JSON message (partitioned by `nm_id`) to Kafka topic `wb.calculations.events`.
+   - Returns `event_id` and `kafka_published: true` in the synchronous HTTP response (with resilient fallback if Kafka is offline).
+2. **Consumer Service (`wb-consumer`)**:
+   - Reads events asynchronously in consumer group `wb-profit-analytics-group` (`enable_auto_commit=False` with manual offset commit after DB persistence).
+   - Evaluates SKU margin health via `PriceRiskAnalyzer` across four tiers:
+     - `CRITICAL_LOSS` (`CRITICAL`): Negative net profit at `75%` buyout; computes exact RUB price increase required for `100%` ROI.
+     - `RETURN_SENSITIVE` (`WARNING`): Profitable at `75%` buyout, but negative at `50%` buyout due to reverse logistics burden.
+     - `SUBOPTIMAL_ROI` (`INFO`): Profitable across all scenarios, but realistic ROI `< 100%`.
+     - `TARGET_ROI_ACHIEVED` (`OPTIMAL`): Realistic ROI `>= 100%`.
+   - Persists alerts **idempotently** by `event_id` into PostgreSQL (`wb_price_alerts`) and updates live seller KPI snapshots in Redis (`wb:analytics:user:{id}`).
 
 ---
 
-## 🚀 Quick Start & Deployment
+## 🐳 Docker Compose Deployment (7-Container Stack)
 
-### 1. Clone & Configure Environment
-~~bash
-git clone https://github.com/arahakobyangg-maker/wb-profit-engine.git
-cd wb-profit-engine
-
+```bash
 cp .env.example .env
 sed -i "s/REPLACE_WITH_64_HEX_CHARACTER_CRYPTOGRAPHIC_SECRET/$(openssl rand -hex 32)/" .env
-~~
+sed -i "s/REPLACE_WITH_32_CHAR_RANDOM_DB_PASSWORD/$(openssl rand -hex 16)/" .env
 
-### 2. Build & Launch the 5-Container Cluster
-~~bash
-docker compose build wb-api-1
-docker compose up -d
+docker compose up -d --build
 docker compose ps
-~~
 
-### 3. Pull Pre-Built Image from GitHub Container Registry (GHCR)
-Every push to `main` automatically builds and publishes the production image via GitHub Actions:
-~~bash
-docker pull ghcr.io/arahakobyangg-maker/wb-profit-engine:latest
-~~
+BASE_URL=http://localhost:80 ./scripts/cli_demo.sh
+```
 
 ---
 
-## 🧪 Verification & Load Balancing Demo
+## 🔌 REST API Endpoints
 
-Run the automated CLI verification script to test Seller Registration, JWT Login, Unit-Economics Calculation, and **Round-Robin Load Balancing** across `wb-api-1` and `wb-api-2`:
-
-~~bash
-chmod +x scripts/cli_demo.sh
-BASE_URL=http://localhost:80 ./scripts/cli_demo.sh
-~~
-
-### API Endpoints
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/health` | Public | Healthcheck & active container replica ID (`served_by_container`) |
+| `GET` | `/api/v1/health` | Public | Healthcheck, Redis/Kafka Producer status & active pod/container ID |
 | `POST` | `/api/v1/auth/register` | Public | Register a new WB Seller account |
 | `POST` | `/api/v1/auth/login` | Public | Authenticate and obtain JWT Bearer token |
-| `POST` | `/api/v1/wb/calculate` | Bearer JWT | Compute WB fees, net profit & 100% ROI price across 3 buyout scenarios |
-| `GET` | `/api/v1/wb/history` | Bearer JWT | Retrieve seller's persisted calculation history from PostgreSQL |
+| `POST` | `/api/v1/wb/calculate` | Bearer JWT | Compute WB unit-economics & publish `CalculationCompletedEvent` to Kafka |
+| `GET` | `/api/v1/wb/history` | Bearer JWT | Retrieve seller's synchronous calculation history from PostgreSQL |
+| `GET` | `/api/v1/wb/alerts` | Bearer JWT | Retrieve asynchronous SKU risk & target-price alerts generated by `wb-consumer` |
+| `GET` | `/api/v1/wb/analytics/summary` | Bearer JWT | Retrieve aggregated event-driven ROI & risk metrics from PostgreSQL + Redis |
 | `GET` | `/docs` | Public | Interactive OpenAPI / Swagger UI documentation |

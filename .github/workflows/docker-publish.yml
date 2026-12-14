@@ -1,4 +1,4 @@
-name: Build & Publish Docker Image to GHCR
+name: Test, Build & Publish Docker Image to GHCR
 
 on:
   push:
@@ -6,6 +6,9 @@ on:
       - main
     tags:
       - "v*.*.*"
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 env:
@@ -13,8 +16,31 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  verify-clean-architecture-and-k8s:
+    name: Verify Domain, Kafka Producer/Consumer & K8s Manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Runtime & Test Dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt pyyaml pytest pytest-asyncio aiosqlite
+
+      - name: Run Automated Unit, Integration & Kubernetes YAML Tests
+        run: pytest tests/test_lab4_lab5.py -v
+
   build-and-push:
     name: Build & Push to GitHub Container Registry (ghcr.io)
+    needs: verify-clean-architecture-and-k8s
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

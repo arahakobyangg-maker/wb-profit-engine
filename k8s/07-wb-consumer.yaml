@@ -1,0 +1,86 @@
+# Service 2: WB-Profit-Engine Kafka Consumer & Risk Analytics Microservice
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wb-consumer
+  namespace: wb-profit-engine
+  labels:
+    app: wb-consumer
+    role: consumer
+    tier: app-workload
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: wb-consumer
+  template:
+    metadata:
+      labels:
+        app: wb-consumer
+        role: consumer
+        tier: app-workload
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: wb-consumer
+          image: wb-profit-engine:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "app.consumer_main"]
+          ports:
+            - containerPort: 8001
+              name: http-health
+          envFrom:
+            - configMapRef:
+                name: wb-config
+            - secretRef:
+                name: wb-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 8
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wb-consumer-service
+  namespace: wb-profit-engine
+  labels:
+    app: wb-consumer
+    role: consumer
+spec:
+  type: ClusterIP
+  selector:
+    app: wb-consumer
+  ports:
+    - name: http-health
+      port: 8001
+      targetPort: 8001
