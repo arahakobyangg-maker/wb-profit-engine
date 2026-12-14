@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wb-config
+  namespace: wb-profit-engine
+  labels:
+    app.kubernetes.io/part-of: wb-profit-engine-platform
+data:
+  PROJECT_NAME: "WB-Profit-Engine"
+  ENVIRONMENT: "production"
+  POSTGRES_HOST: "postgres-db"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "wb_profit_db"
+  REDIS_HOST: "redis-cache"
+  REDIS_PORT: "6379"
+  REDIS_DB: "0"
+  REDIS_CACHE_TTL_SECONDS: "3600"
+  KAFKA_ENABLED: "true"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka-broker:9092"
+  KAFKA_TOPIC_CALCULATIONS: "wb.calculations.events"
+  KAFKA_CONSUMER_GROUP: "wb-profit-analytics-group"
+  CONSUMER_HTTP_PORT: "8001"
+  JWT_ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "1440"
+  WB_DEFAULT_COMMISSION: "0.19"
+  WB_ACQUIRING_RATE: "0.015"
+  WB_DEFAULT_WAREHOUSE_COEFF: "1.7"
+  WB_RETURN_LOGISTICS_RUB: "50.0"
+  WB_DEFAULT_VOLUME_LITERS: "2.0"

@@ -1,0 +1,40 @@
+# Nginx Ingress Controller Route + Zero-Trust Backend NetworkPolicy (Lab 4)
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wb-ingress
+  namespace: wb-profit-engine
+  annotations:
+    nginx.ingress.kubernetes.io/limit-rps: "10"
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: wb-api-service
+                port:
+                  number: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-zero-trust-policy
+  namespace: wb-profit-engine
+spec:
+  podSelector:
+    matchLabels:
+      tier: backend-infra
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              tier: app-workload
+        - podSelector:
+            matchLabels:
+              tier: backend-infra

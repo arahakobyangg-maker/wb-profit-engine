@@ -1,0 +1,86 @@
+# Service 1: WB-Profit-Engine API & Kafka Producer Microservice (2 Replicas)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wb-api
+  namespace: wb-profit-engine
+  labels:
+    app: wb-api
+    role: producer
+    tier: app-workload
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: wb-api
+  template:
+    metadata:
+      labels:
+        app: wb-api
+        role: producer
+        tier: app-workload
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: wb-api
+          image: wb-profit-engine:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+              name: http
+          envFrom:
+            - configMapRef:
+                name: wb-config
+            - secretRef:
+                name: wb-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            initialDelaySeconds: 8
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: wb-api-service
+  namespace: wb-profit-engine
+  labels:
+    app: wb-api
+    role: producer
+spec:
+  type: NodePort
+  selector:
+    app: wb-api
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+      nodePort: 30080

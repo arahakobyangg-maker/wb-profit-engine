@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: wb-profit-engine
+  labels:
+    app.kubernetes.io/name: wb-profit-engine
+    app.kubernetes.io/part-of: wb-profit-engine-platform
